@@ -12,29 +12,52 @@ jobs:
           YT_KEY: ${{ secrets.YT_KEY }}
           B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: |
           pip install -q boto3
           python3 - <<'EOF'
-          import os, json, urllib.request, datetime, boto3
+          import os, json, urllib.request, urllib.parse, datetime, boto3
           from botocore.config import Config
           K = os.environ["YT_KEY"]; CH = "UCZE0hAFU2TVD1yR7PELWxdg"
-          def get(u): return json.load(urllib.request.urlopen(u))
+          def get(u, h=None):
+              return json.load(urllib.request.urlopen(urllib.request.Request(u, headers=h or {})))
           B = "https://www.googleapis.com/youtube/v3/"
           ch = get(f"{B}channels?part=statistics&id={CH}&key={K}")["items"][0]["statistics"]
           pl = get(f"{B}playlistItems?part=contentDetails&maxResults=50&playlistId=UU{CH[2:]}&key={K}")
           ids = ",".join(i["contentDetails"]["videoId"] for i in pl.get("items", []))
-          vids = []
+          vids = {}
           if ids:
               for v in get(f"{B}videos?part=snippet,statistics&id={ids}&key={K}")["items"]:
                   s = v["statistics"]
-                  vids.append({"id": v["id"], "title": v["snippet"]["title"], "published": v["snippet"]["publishedAt"],
-                               "views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)),
-                               "comments": int(s.get("commentCount", 0))})
-          out = {"updated": datetime.datetime.utcnow().isoformat() + "Z", "channel": ch, "videos": vids}
+                  vids[v["id"]] = {"id": v["id"], "title": v["snippet"]["title"], "published": v["snippet"]["publishedAt"],
+                      "views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)), "comments": int(s.get("commentCount", 0))}
+          analytics = {"status": "skipped"}
+          try:
+              data = urllib.parse.urlencode({"client_id": os.environ["YT_CLIENT_ID"], "client_secret": os.environ["YT_CLIENT_SECRET"],
+                  "refresh_token": os.environ["YT_REFRESH_TOKEN"], "grant_type": "refresh_token"}).encode()
+              tok = json.load(urllib.request.urlopen(urllib.request.Request("https://oauth2.googleapis.com/token", data=data)))["access_token"]
+              h = {"Authorization": "Bearer " + tok}
+              end = datetime.date.today().isoformat()
+              start = (datetime.date.today() - datetime.timedelta(days=90)).isoformat()
+              m = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost"
+              A = "https://youtubeanalytics.googleapis.com/v2/reports?ids=channel==MINE&startDate=%s&endDate=%s" % (start, end)
+              tot = get(A + "&metrics=" + m, h)
+              per = get(A + "&metrics=" + m + "&dimensions=video&sort=-views&maxResults=200", h)
+              cols = [c["name"] for c in per.get("columnHeaders", [])]
+              for row in per.get("rows", []):
+                  d = dict(zip(cols, row)); vid = d.pop("video")
+                  if vid in vids: vids[vid]["analytics"] = d
+              tc = [c["name"] for c in tot.get("columnHeaders", [])]
+              analytics = {"status": "ok", "range": [start, end], "channel_total": dict(zip(tc, (tot.get("rows") or [[]])[0]))}
+          except Exception as e:
+              analytics = {"status": "error", "detail": str(e)[:200]}
+          out = {"updated": datetime.datetime.utcnow().isoformat() + "Z", "channel": ch, "analytics": analytics, "videos": list(vids.values())}
           open("s.json", "w").write(json.dumps(out, indent=1))
           s3 = boto3.client("s3", endpoint_url="https://s3.us-east-005.backblazeb2.com",
               aws_access_key_id=os.environ["B2_KEY_ID"], aws_secret_access_key=os.environ["B2_APP_KEY"],
               region_name="us-east-005", config=Config(signature_version="s3v4"))
           s3.upload_file("s.json", "shorts-futbolox", "_ytstats.json")
-          print("ok", ch)
+          print("ok", ch, analytics["status"])
           EOF
