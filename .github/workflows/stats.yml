@@ -1,0 +1,40 @@
+name: yt-stats
+on:
+  schedule:
+    - cron: "30 0 * * *"
+  workflow_dispatch:
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch stats and upload to B2
+        env:
+          YT_KEY: ${{ secrets.YT_KEY }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+        run: |
+          pip install -q boto3
+          python3 - <<'EOF'
+          import os, json, urllib.request, datetime, boto3
+          from botocore.config import Config
+          K = os.environ["YT_KEY"]; CH = "UCZE0hAFU2TVD1yR7PELWxdg"
+          def get(u): return json.load(urllib.request.urlopen(u))
+          B = "https://www.googleapis.com/youtube/v3/"
+          ch = get(f"{B}channels?part=statistics&id={CH}&key={K}")["items"][0]["statistics"]
+          pl = get(f"{B}playlistItems?part=contentDetails&maxResults=50&playlistId=UU{CH[2:]}&key={K}")
+          ids = ",".join(i["contentDetails"]["videoId"] for i in pl.get("items", []))
+          vids = []
+          if ids:
+              for v in get(f"{B}videos?part=snippet,statistics&id={ids}&key={K}")["items"]:
+                  s = v["statistics"]
+                  vids.append({"id": v["id"], "title": v["snippet"]["title"], "published": v["snippet"]["publishedAt"],
+                               "views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)),
+                               "comments": int(s.get("commentCount", 0))})
+          out = {"updated": datetime.datetime.utcnow().isoformat() + "Z", "channel": ch, "videos": vids}
+          open("s.json", "w").write(json.dumps(out, indent=1))
+          s3 = boto3.client("s3", endpoint_url="https://s3.us-east-005.backblazeb2.com",
+              aws_access_key_id=os.environ["B2_KEY_ID"], aws_secret_access_key=os.environ["B2_APP_KEY"],
+              region_name="us-east-005", config=Config(signature_version="s3v4"))
+          s3.upload_file("s.json", "shorts-futbolox", "_ytstats.json")
+          print("ok", ch)
+          EOF
