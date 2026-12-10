@@ -5,7 +5,7 @@ pitch/<date>/day.json         all matches on that date
 pitch/<date>/<id>/<part>.json match detail parts
 pitch/_last.log               what happened on the last run
 """
-import os, json, datetime, requests
+import os, io, json, datetime, requests
 from b2sdk.v2 import InMemoryAccountInfo, B2Api
 
 BASE = "https://api.pitchapi.dev"
@@ -37,6 +37,30 @@ def exists(key):
         bucket.get_file_info_by_name(key); return True
     except Exception:
         return False
+
+
+photo_done = set()
+def save_photos(obj):
+    """Download every player photo (p_ ids) into pitch/players/<id>.webp once."""
+    if isinstance(obj, list):
+        for v in obj: save_photos(v)
+        return
+    if not isinstance(obj, dict):
+        return
+    pid, url = obj.get("id"), obj.get("image_url")
+    if isinstance(pid, str) and pid.startswith("p_") and isinstance(url, str) and url and pid not in photo_done:
+        photo_done.add(pid)
+        key = f"pitch/players/{pid}.webp"
+        if not exists(key):
+            try:
+                r = requests.get(url, timeout=30)
+                if r.status_code == 200 and r.content:
+                    bucket.upload_bytes(r.content, key, content_type=r.headers.get("content-type", "image/webp"))
+                    log.append(f"photo {pid} {obj.get('name')}")
+            except Exception as e:
+                log.append(f"photo error {pid} {e}")
+    for v in obj.values():
+        if isinstance(v, (dict, list)): save_photos(v)
 
 # spec once a day is enough, cheap anyway
 try:
@@ -77,6 +101,7 @@ for d in [today - datetime.timedelta(days=i) for i in range(3)]:
         for p in PARTS:
             j = get(f"/v1/matches/{mid}{p}")
             if j is not None:
+                save_photos(j)
                 put(f"pitch/{ds}/{mid}/{(p.strip('/').replace('/', '_') or 'match')}.json", j)
                 got.append(p or "match")
         if got:
@@ -86,6 +111,13 @@ for d in [today - datetime.timedelta(days=i) for i in range(3)]:
                            "comp": comp.strip('"')[:60], "parts": got})
             have.add(mid)
 
+for m in idx[:40]:
+    for part in ("lineups", "shots"):
+        try:
+            buf = io.BytesIO(); bucket.download_file_by_name(f"pitch/{m['date']}/{m['id']}/{part}.json").save(buf)
+            save_photos(json.loads(buf.getvalue()))
+        except Exception:
+            pass
 put("pitch/index.json", idx[:400])
 bucket.upload_bytes(("\n".join([datetime.datetime.utcnow().isoformat()] + log[-300:])).encode(),
                     "pitch/_last.log", content_type="text/plain")
