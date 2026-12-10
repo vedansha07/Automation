@@ -1,0 +1,20 @@
+name: trending
+on:
+  schedule:
+    - cron: "41 */4 * * *"
+  workflow_dispatch:
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install b2sdk requests
+      - run: python scripts/yt_trending.py
+        env:
+          YT_KEY: ${{ secrets.YT_KEY }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
