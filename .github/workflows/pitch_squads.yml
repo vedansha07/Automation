@@ -1,0 +1,35 @@
+name: pitch squads (weekly face library)
+on:
+  schedule:
+    - cron: "17 20 * * 0"   # Sundays 20:17 UTC = Monday 01:47 IST
+  workflow_dispatch:
+    inputs:
+      lookup:
+        description: "Optional player names to search on API-Football, comma separated"
+        required: false
+        default: ""
+jobs:
+  squads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install requests b2sdk
+      - name: PitchAPI squads
+        run: python scripts/pitch_squads.py
+        continue-on-error: true
+        env:
+          PITCH_KEY: ${{ secrets.PITCH_KEY }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          PITCH_OLD_SEASONS: ${{ vars.PITCH_OLD_SEASONS }}
+      - name: API-Football squads
+        run: python scripts/apifootball_faces.py
+        continue-on-error: true
+        env:
+          APIFOOTBALL_KEY: ${{ secrets.APIFOOTBALL_KEY }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          LOOKUP: ${{ github.event.inputs.lookup }}
